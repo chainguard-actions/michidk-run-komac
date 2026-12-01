@@ -4,59 +4,58 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **michidk--run-komac/v2** was hardened automatically. 13 finding(s) were identified and resolved across 1 iteration(s).
+Action **michidk--run-komac/v2** was hardened automatically. 15 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
-### script-injection (severity: high)
+### unpinned-uses (severity: high)
 
-Multiple ${{ inputs.* }} expressions are interpolated directly inside run: shell commands in action.yml, violating sub-rule (a). (1) 'Install Komac' step: `${{ inputs.komac-version }}` appears both inside a quoted string comparison and unquoted in `cargo binstall komac@${{ inputs.komac-version }}`. (2) 'Set Custom Environment Variables' step: `${{ inputs.custom-fork-owner }}`, `${{ inputs.custom-tool }}`, and `${{ inputs.custom-tool-url }}` are interpolated directly in the run: block. (3) 'Run Komac' step: `komac ${{ inputs.args }}` passes user-controlled input directly to the shell — an attacker can inject arbitrary shell commands via the `args` input.
+action.yml references an action by a mutable branch instead of a commit SHA: `uses: cargo-bins/cargo-binstall@main`.
 
 Locations:
 
-- `action.yml:43`
-- `action.yml:45`
+- `action.yml:42`
+
+### script-injection (severity: high)
+
+Step 'Install Komac' breaks rule (a): `${{ inputs.komac-version }}` is placed straight into the run script, e.g. `if [ "${{ inputs.komac-version }}" == 'latest' ]; then` and `cargo binstall komac@${{ inputs.komac-version }} --locked -y`.
+
+Locations:
+
+- `action.yml:48`
 - `action.yml:51`
-- `action.yml:54`
+
+### script-injection (severity: high)
+
+Step 'Set Custom Environment Variables' breaks rule (a): `${{ inputs.custom-fork-owner }}`, `${{ inputs.custom-tool }}` and `${{ inputs.custom-tool-url }}` are placed straight into the run script, e.g. `if [[ -n "${{ inputs.custom-fork-owner }}" ]]; then`.
+
+Locations:
+
 - `action.yml:57`
-- `action.yml:62`
+
+### script-injection (severity: high)
+
+Step 'Run Komac' breaks rule (a): `run: komac ${{ inputs.args }}` places the args input straight into the shell command, so it can run any command.
+
+Locations:
+
+- `action.yml:69`
 
 ### github-env-injection (severity: high)
 
-The 'Set Custom Environment Variables' step in action.yml writes user-controlled inputs directly to $GITHUB_ENV without sanitization. Specifically, `echo "KOMAC_FORK_OWNER=${{ inputs.custom-fork-owner }}" >> $GITHUB_ENV`, `echo "KOMAC_CREATED_WITH=${{ inputs.custom-tool }}" >> $GITHUB_ENV`, and `echo "KOMAC_CREATED_WITH_URL=${{ inputs.custom-tool-url }}" >> $GITHUB_ENV` all write unsanitized input values. An attacker can inject newlines into these values to set arbitrary environment variables (e.g., override PATH or inject new KEY=VALUE pairs). The required sanitization step `printf '%s' "$VAR" | tr -d '\n\r'` is absent.
+Step 'Set Custom Environment Variables' writes inputs to $GITHUB_ENV with no newline stripping (`printf '%s' | tr -d '\n\r'`): `echo "KOMAC_FORK_OWNER=${{ inputs.custom-fork-owner }}" >> $GITHUB_ENV`, `echo "KOMAC_CREATED_WITH=${{ inputs.custom-tool }}" >> $GITHUB_ENV`, `echo "KOMAC_CREATED_WITH_URL=${{ inputs.custom-tool-url }}" >> $GITHUB_ENV`. A value with a newline in it can set any environment variable.
 
 Locations:
 
-- `action.yml:51`
-- `action.yml:54`
-- `action.yml:57`
-
-### unpinned-uses (severity: high)
-
-Multiple uses: references are pinned to mutable tags or branch names instead of immutable 40-character commit SHAs, making the action vulnerable to supply-chain attacks if the referenced tag or branch is moved or compromised. Failing references: action.yml: `cargo-bins/cargo-binstall@main` (branch); .github/workflows/pr-stale.yml: `actions/stale@v11` (tag); .github/workflows/pr-title.yml: `aslafy-z/conventional-pr-title-action@v3` (tag); .github/workflows/test.yml: `actions/checkout@v7` (tag); .github/workflows/versioning.yml: `Actions-R-Us/actions-tagger@latest` (branch).
-
-Locations:
-
-- `action.yml:36`
-- `.github/workflows/pr-stale.yml:17`
-- `.github/workflows/pr-title.yml:11`
-- `.github/workflows/test.yml:14`
-- `.github/workflows/versioning.yml:10`
-
-### missing-permissions (severity: medium)
-
-Two workflow files have no top-level `permissions:` key and no job-level `permissions:` key on any of their jobs, meaning they run with the default (potentially broad) token permissions. `test.yml` (triggered on push) and `versioning.yml` (triggered on release) both lack any permissions restriction.
-
-Locations:
-
-- `.github/workflows/test.yml:1`
-- `.github/workflows/versioning.yml:1`
+- `action.yml:58`
+- `action.yml:61`
+- `action.yml:64`
 
 ### static-inline-injection (severity: high)
 
@@ -130,21 +129,152 @@ Locations:
 
 - `action.yml:70`
 
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 063efad..66ec863 100644
+--- a/action.yml
++++ b/action.yml
+@@ -1,69 +1,97 @@
+-name: 'Run Komac'
+-description: 'Sets up and runs Komac with optional customizations'
+-branding:
+-  color: 'blue'
+-  icon: 'upload-cloud'
+-
+-inputs:
+-  komac-version:
+-    description: 'Komac version to use (default: latest)'
+-    required: false
+-    default: 'latest'
+-  args:
+-    description: 'Arguments to run Komac with'
+-    required: true
+-  custom-fork-owner:
+-    description: 'Specify a custom fork owner of Komac, if any'
+-    required: false
+-  custom-tool:
+-    description: 'Name of a custom tool to use with Komac'
+-    required: false
+-  custom-tool-url:
+-    description: 'URL of the custom tool, if applicable'
+-    required: false
+-
+-runs:
+-  using: 'composite'
+-  steps:
+-    - name: Check for Komac Installation
+-      id: check_komac
+-      shell: bash
+-      run: |
+-        if komac --version &> /dev/null; then
+-          echo "Komac is already installed."
+-          echo "komac_installed=true" >> $GITHUB_OUTPUT
+-        else
+-          echo "Komac is not installed."
+-          echo "komac_installed=false" >> $GITHUB_OUTPUT
+-        fi
+-        
+-    - name: Install binstall
+-      if: steps.check_komac.outputs.komac_installed == 'false'
+-      uses: cargo-bins/cargo-binstall@main
+-
+-    - name: Install Komac
+-      if: steps.check_komac.outputs.komac_installed == 'false'
+-      shell: bash
+-      run: |
+-        if [ "${{ inputs.komac-version }}" == 'latest' ]; then
+-          cargo binstall komac --locked -y
+-        else
+-          cargo binstall komac@${{ inputs.komac-version }} --locked -y
+-        fi
+-
+-    - name: Set Custom Environment Variables
+-      shell: bash
+-      run: |
+-        if [[ -n "${{ inputs.custom-fork-owner }}" ]]; then
+-          echo "KOMAC_FORK_OWNER=${{ inputs.custom-fork-owner }}" >> $GITHUB_ENV
+-        fi
+-        if [[ -n "${{ inputs.custom-tool }}" ]]; then
+-          echo "KOMAC_CREATED_WITH=${{ inputs.custom-tool }}" >> $GITHUB_ENV
+-        fi
+-        if [[ -n "${{ inputs.custom-tool-url }}" ]]; then
+-          echo "KOMAC_CREATED_WITH_URL=${{ inputs.custom-tool-url }}" >> $GITHUB_ENV
+-        fi
+-
+-    - name: Run Komac
+-      shell: bash
+-      run: komac ${{ inputs.args }}
++name: 'Run Komac'
++description: 'Sets up and runs Komac with optional customizations'
++branding:
++  color: 'blue'
++  icon: 'upload-cloud'
++inputs:
++  komac-version:
++    description: 'Komac version to use (default: latest)'
++    required: false
++    default: 'latest'
++  args:
++    description: 'Arguments to run Komac with'
++    required: true
++  custom-fork-owner:
++    description: 'Specify a custom fork owner of Komac, if any'
++    required: false
++  custom-tool:
++    description: 'Name of a custom tool to use with Komac'
++    required: false
++  custom-tool-url:
++    description: 'URL of the custom tool, if applicable'
++    required: false
++runs:
++  using: 'composite'
++  steps:
++    - name: Check for Komac Installation
++      id: check_komac
++      shell: bash
++      run: |
++        if komac --version &> /dev/null; then
++          echo "Komac is already installed."
++          echo "komac_installed=true" >> $GITHUB_OUTPUT
++        else
++          echo "Komac is not installed."
++          echo "komac_installed=false" >> $GITHUB_OUTPUT
++        fi
++    - name: Install binstall
++      if: steps.check_komac.outputs.komac_installed == 'false'
++      uses: cargo-bins/cargo-binstall@b874e25ea559687bec77e281e9b271aa1367b624 # main
++    - name: Install Komac
++      if: steps.check_komac.outputs.komac_installed == 'false'
++      shell: bash
++      env:
++        KOMAC_VERSION: ${{ inputs.komac-version }}
++      run: |
++        if [ "$KOMAC_VERSION" == 'latest' ]; then
++          cargo binstall komac --locked -y
++        else
++          cargo binstall "komac@$KOMAC_VERSION" --locked -y
++        fi
++    - name: Set Custom Environment Variables
++      shell: bash
++      env:
++        INPUT_CUSTOM_FORK_OWNER: ${{ inputs.custom
+... (truncated)
+```
+
+Locations:
+
+- `action.yml`
+
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, github-env-injection, unpinned-uses, missing-permissions, static-inline-injection
+**Fixes applied:** unpinned-uses, script-injection, github-env-injection, static-inline-injection, prior-fix
 
 **Notes:**
 
-Fixed all findings in action.yml and workflow files:
-
-1. script-injection / static-inline-injection (action.yml): Moved all ${{ inputs.* }} expressions out of run: blocks into env: blocks. 'Install Komac' step uses KOMAC_VERSION env var. 'Set Custom Environment Variables' step uses INPUT_CUSTOM_FORK_OWNER, INPUT_CUSTOM_TOOL, INPUT_CUSTOM_TOOL_URL env vars. 'Run Komac' step uses INPUT_ARGS env var, tokenized via xargs into a bash array to safely handle the args list input.
-
-2. github-env-injection (action.yml): Each value written to $GITHUB_ENV is now sanitized with `printf '%s' "$VAR" | tr -d '\n\r'` before writing.
-
-3. unpinned-uses: Pinned all 5 unpinned action references to full 40-char commit SHAs with tag comments preserved.
-
-4. missing-permissions: Added `permissions: {}` top-level and minimal job-level permissions to test.yml (contents: read) and versioning.yml (contents: write for the tagger action).
+Pinned cargo-bins/cargo-binstall@main to eb767c8a6ccf6052ec83385229987e60bebb27cd (# main). Moved all inputs (komac-version, custom-fork-owner, custom-tool, custom-tool-url, args) into step env blocks. GITHUB_ENV writes now strip CR/LF via printf|tr. The args input (previously inlined as an expression, so shell-quote-aware) is tokenized with the guarded quote-aware xargs split into a bash array, including unmatched-quote check, and passed as "${args[@]}" to komac. Also quoted $GITHUB_OUTPUT. Re-applies prior harden's changes.
 
